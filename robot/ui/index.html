@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Robot Face</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+            background-color: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            font-family: sans-serif;
+        }
+        #face-container {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #face-img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+        }
+        #status {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div id="status">Connecting...</div>
+    <div id="face-container">
+        <img id="face-img" src="" alt="Robot Face">
+    </div>
+
+    <script>
+        const faceImg = document.getElementById('face-img');
+        const statusDiv = document.getElementById('status');
+        
+        let currentState = 'idle';
+        let images = {}; // { 'idle': ['img1.png', 'img2.png'], ... }
+        let currentFrameIndex = 0;
+        let animationInterval = null;
+        let fps = 12; // Frames per second for animation
+
+        async function fetchImagesForState(state) {
+            if (images[state]) return; // Already fetched
+            try {
+                const response = await fetch(`/api/faces/${state}`);
+                const data = await response.json();
+                if (data.images && data.images.length > 0) {
+                    images[state] = data.images;
+                    // Preload images
+                    data.images.forEach(img => {
+                        const preloader = new Image();
+                        preloader.src = `/faces/${state}/${img}`;
+                    });
+                }
+            } catch (err) {
+                console.error(`Error fetching images for ${state}:`, err);
+            }
+        }
+
+        async function setState(newState) {
+            if (currentState === newState && images[newState]) return;
+            currentState = newState;
+            statusDiv.textContent = `State: ${newState}`;
+            
+            await fetchImagesForState(newState);
+            
+            if (animationInterval) {
+                clearInterval(animationInterval);
+            }
+            
+            currentFrameIndex = 0;
+            if (images[newState] && images[newState].length > 0) {
+                // Initial frame
+                updateFrame();
+                // Loop frames if there's more than 1
+                if (images[newState].length > 1) {
+                    animationInterval = setInterval(updateFrame, 1000 / fps);
+                }
+            } else {
+                faceImg.src = ""; // Clear if no images
+            }
+        }
+
+        function updateFrame() {
+            if (!images[currentState] || images[currentState].length === 0) return;
+            const stateImages = images[currentState];
+            faceImg.src = `/faces/${currentState}/${stateImages[currentFrameIndex]}`;
+            currentFrameIndex = (currentFrameIndex + 1) % stateImages.length;
+        }
+
+        // Connect to WebSocket
+        function connect() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+            ws.onopen = () => {
+                statusDiv.textContent = 'Connected | State: ' + currentState;
+                // Preload common states
+                fetchImagesForState('idle');
+                fetchImagesForState('listening');
+                fetchImagesForState('thinking');
+                fetchImagesForState('speaking');
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.state) {
+                        setState(data.state);
+                    }
+                } catch (e) {
+                    console.error("Failed to parse websocket message", e);
+                }
+            };
+
+            ws.onclose = () => {
+                statusDiv.textContent = 'Disconnected. Reconnecting...';
+                setTimeout(connect, 2000);
+            };
+        }
+
+        // Initialize
+        setState('idle');
+        connect();
+    </script>
+</body>
+</html>
